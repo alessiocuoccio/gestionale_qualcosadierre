@@ -71,6 +71,8 @@
     function save(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){toast('Salvataggio non riuscito: esporta un backup')}}
     let S=load(),view='sell',flt='all',tt;
     const P=id=>S.products.find(p=>p.id===id),d=$('#d');
+    const avail=p=>p.set?(p.set.length?Math.min(...p.set.map(x=>{const q=P(x.pid);return q?Math.floor(q.stock/x.q):0})):0):p.stock;
+    const setCost=p=>p.set.reduce((a,x)=>a+(P(x.pid)?P(x.pid).cost:0)*x.q,0);
     const toast=m=>{const t=$('#t');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)};
     const dlg=h=>{d.innerHTML=h;d.oninput=null;d.showModal()};
     const hh=ts=>new Date(ts).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
@@ -78,10 +80,10 @@
     const V={
         sell(){
             const tiles=S.products.map(p=>{const ps=p.vars.map(v=>v.p),lo=Math.min(...ps),hi=Math.max(...ps);
-                return `<button class="tile" data-a="sale" data-i="${p.id}"><b>${esc(p.name)}</b><span><small>${esc(p.cat)}<br><span class="${p.stock<=p.min?'low':''}">${p.stock} disponibili</span></small><br><span class="tag">${lo===hi?eur(lo):eur(lo)+' – '+eur(hi)}</span></span></button>`}).join('');
+                return `<button class="tile" data-a="sale" data-i="${p.id}"><b>${esc(p.name)}</b><span><small>${esc(p.cat)}<br><span class="${avail(p)<=p.min?'low':''}">${avail(p)} ${p.set?'set disponibili':'disponibili'}</span></small><br><span class="tag">${lo===hi?eur(lo):eur(lo)+' – '+eur(hi)}</span></span></button>`}).join('');
             const rec=S.sales.slice(-6).reverse().map(s=>{const p=P(s.pid);return `<div class="card row"><span>${s.qty} × ${esc(p?p.name:'(prodotto eliminato)')}<br><small>${esc(s.pay)}, ${hh(s.ts)}, ${eur(s.qty*s.price)}</small></span><button class="btn del" data-a="undo" data-i="${s.id}">Annulla</button></div>`}).join('');
             return `<div class="grid">${tiles||'<p>Nessun prodotto. Aggiungili dal Magazzino oppure importa il tuo catalogo da Dati.</p>'}</div><h2>Ultime vendite</h2>${rec||'<p>Tocca un prodotto per registrare una vendita fatta al banco.</p>'}`},
-        stock(){return `<div class="row"><h2 style="margin:0">Magazzino</h2><button class="btn" data-a="edit" data-i="">Nuovo prodotto</button></div><div style="margin-top:10px">`+S.products.map(p=>`<div class="card"><div class="row"><b>${esc(p.name)}</b><span class="${p.stock<=p.min?'low':''}">${p.stock} pz</span></div><small>${esc(p.cat)}. Costo ${eur(p.cost)}, avviso sotto ${p.min} pz</small><div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn alt" data-a="load" data-i="${p.id}">Carico</button><button class="btn alt" data-a="edit" data-i="${p.id}">Modifica</button></div></div>`).join('')+'</div>'},
+        stock(){return `<div class="row"><h2 style="margin:0">Magazzino</h2><span><button class="btn" data-a="edit" data-i="">Nuovo prodotto</button> <button class="btn alt" data-a="sedit" data-i="">Nuovo set</button></span></div><div style="margin-top:10px">`+S.products.map(p=>{const a=avail(p);return `<div class="card"><div class="row"><b>${esc(p.name)}</b><span class="${a<=p.min?'low':''}">${a} ${p.set?'set':'pz'}</span></div><small>${p.set?'Set di: '+p.set.map(x=>x.q+' × '+esc(P(x.pid)?P(x.pid).name:'(eliminato)')).join(', ')+'. Prezzo '+eur(p.vars[0].p)+', costo '+eur(setCost(p)):esc(p.cat)+'. Costo '+eur(p.cost)+', avviso sotto '+p.min+' pz'}</small><div class="row" style="margin-top:8px;justify-content:flex-start">${p.set?'':`<button class="btn alt" data-a="load" data-i="${p.id}">Carico</button>`}<button class="btn alt" data-a="edit" data-i="${p.id}">Modifica</button></div></div>`}).join('')+'</div>'},
         events(){return `<div class="row"><h2 style="margin:0">Eventi</h2><button class="btn" data-a="eve" data-i="">Nuovo evento</button></div><div style="margin-top:10px">`+(S.events.slice().reverse().map(e=>{const r=S.sales.filter(s=>s.ev===e.id).reduce((a,s)=>a+s.qty*s.price,0);return `<div class="card"><div class="row"><b>${esc(e.name)}</b><span>${eur(r)}</span></div><small>${esc(e.date||'')} ${esc(e.place||'')}. Costi ${eur(e.costs)}</small><div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn alt" data-a="eve" data-i="${e.id}">Modifica</button><button class="btn alt" data-a="use" data-i="${e.id}">Usa questo evento</button></div></div>`}).join('')||'<p>Crea il primo evento: serve a confrontare i mercatini e a calcolare l’utile dopo i costi.</p>')+'</div>'},
         metrics(){
             const L=S.sales.filter(s=>flt==='all'||s.ev===flt),sum=(f)=>L.reduce((a,s)=>a+f(s),0);
@@ -120,10 +122,11 @@
         q(i){const q=Math.max(1,+$('#sq').textContent+ +i);$('#sq').textContent=q;$('#st').textContent='Totale '+eur(q*(+$('#sp').value||0))},
         oksale(id){const p=P(id);if($('#sp').value==='')return toast('Inserisci il prezzo');
             const qty=+$('#sq').textContent;
-            S.sales.push({id:uid(),ts:Date.now(),ev:S.cur,pid:id,v:+($('#sv')?$('#sv').value:0),qty,price:+$('#sp').value,c:p.cost,pay:document.querySelector('input[name=pay]:checked').value});
-            p.stock-=qty;save();d.close();render();toast('Vendita registrata')},
-        undo(id){const s=S.sales.find(x=>x.id===id);if(!s||!confirm('Annullare questa vendita?'))return;const p=P(s.pid);if(p)p.stock+=s.qty;S.sales=S.sales.filter(x=>x.id!==id);save();render()},
-        edit(id){const p=id?P(id):{name:'',cat:'',vars:[{l:'Unico',p:''}],cost:0,stock:0,min:3};
+            S.sales.push({id:uid(),ts:Date.now(),ev:S.cur,pid:id,v:+($('#sv')?$('#sv').value:0),qty,price:+$('#sp').value,c:p.set?setCost(p):p.cost,comp:p.set?p.set.map(x=>({...x})):null,pay:document.querySelector('input[name=pay]:checked').value});
+            if(p.set)p.set.forEach(x=>{const q=P(x.pid);if(q)q.stock-=x.q*qty});else p.stock-=qty;
+            save();d.close();render();toast('Vendita registrata')},
+        undo(id){const s=S.sales.find(x=>x.id===id);if(!s||!confirm('Annullare questa vendita?'))return;if(s.comp)s.comp.forEach(x=>{const q=P(x.pid);if(q)q.stock+=x.q*s.qty});else{const p=P(s.pid);if(p)p.stock+=s.qty}S.sales=S.sales.filter(x=>x.id!==id);save();render()},
+        edit(id){if(id&&P(id).set)return A.sedit(id);const p=id?P(id):{name:'',cat:'',vars:[{l:'Unico',p:''}],cost:0,stock:0,min:3};
             dlg(`<h2>${id?'Modifica prodotto':'Nuovo prodotto'}</h2><label>Nome</label><input id="pn" value="${esc(p.name)}">
  <label>Categoria</label><input id="pc" list="cl" value="${esc(p.cat)}"><datalist id="cl">${[...new Set(S.products.map(x=>x.cat))].map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
  <label>Formati e prezzi (formato:prezzo, separati da punto e virgola)</label><input id="pv" value="${esc(p.vars.map(v=>v.l+':'+v.p).join('; '))}">
@@ -134,7 +137,7 @@
             const name=$('#pn').value.trim();if(!name||!vars.length)return toast('Servono nome e almeno un prezzo, per esempio Unico:12');
             const o={name,cat:$('#pc').value.trim()||'Altro',vars,cost:+$('#pk').value||0,stock:parseInt($('#ps').value)||0,min:parseInt($('#pm').value)||0};
             if(id)Object.assign(P(id),o);else S.products.push({id:uid(),...o});save();d.close();render()},
-        del(id){if(!confirm('Eliminare il prodotto? Le vendite già registrate restano nelle metriche.'))return;S.products=S.products.filter(p=>p.id!==id);save();d.close();render()},
+        del(id){if(!confirm('Eliminare il prodotto? Le vendite già registrate restano nelle metriche.'))return;S.products=S.products.filter(p=>p.id!==id);S.products.forEach(s=>{if(s.set)s.set=s.set.filter(x=>x.pid!==id)});save();d.close();render()},
         load(id){const p=P(id);dlg(`<h2>Carico: ${esc(p.name)}</h2><label>Pezzi da aggiungere (numero negativo per correggere)</label><input id="lq" type="number" value="1"><div class="row"><button class="btn alt" data-a="close">Annulla</button><button class="btn" data-a="okload" data-i="${id}">Salva carico</button></div>`)},
         okload(id){const q=parseInt($('#lq').value);if(!q)return toast('Inserisci un numero');P(id).stock+=q;S.restocks.push({id:uid(),ts:Date.now(),pid:id,qty:q});save();d.close();render();toast('Carico registrato')},
         eve(id){const e=id?S.events.find(x=>x.id===id):{name:'',date:new Date().toISOString().slice(0,10),place:'',costs:0};
@@ -148,6 +151,20 @@
         csv(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"',ev=id=>(S.events.find(e=>e.id===id)||{}).name||'';
             const rows=[['data','evento','prodotto','formato','quantita','prezzo_unitario','totale','pagamento'],...S.sales.map(s=>{const p=P(s.pid);return[new Date(s.ts).toLocaleString('it-IT'),ev(s.ev),p?p.name:'',p&&p.vars[s.v]?p.vars[s.v].l:'',s.qty,s.price,s.qty*s.price,s.pay]})];
             dl('vendite.csv',rows.map(r=>r.map(q).join(';')).join('\n'),'text/csv')},
+        sedit(id){const s=id?P(id):{name:'',vars:[{l:'Set',p:''}],set:[]},base=S.products.filter(p=>!p.set);
+            dlg(`<h2>${id?'Modifica set':'Nuovo set'}</h2><label>Nome del set</label><input id="sn" value="${esc(s.name)}">
+ <label>Prezzo del set (€)</label><input id="sp2" type="number" step="0.5" min="0" value="${s.vars[0].p}">
+ <label>Contenuto: quanti pezzi di ogni prodotto (0 = non incluso)</label>
+ <div style="max-height:38vh;overflow:auto">${base.map(p=>`<div class="row"><span>${esc(p.name)}</span><input data-sc="${p.id}" type="number" min="0" value="${(s.set.find(x=>x.pid===p.id)||{}).q||0}" style="width:72px;margin:3px 0"></div>`).join('')||'<p>Aggiungi prima dei prodotti singoli.</p>'}</div>
+ <p><small id="sh"></small></p>
+ <div class="row"><button class="btn alt" data-a="close">Annulla</button>${id?`<button class="btn del" data-a="del" data-i="${id}">Elimina</button>`:''}<button class="btn" data-a="ssave" data-i="${id}">Salva</button></div>`);
+            const hint=()=>{const t=[...d.querySelectorAll('[data-sc]')].reduce((a,i)=>{const q=P(i.dataset.sc);return a+(parseInt(i.value)||0)*(q?q.vars[0].p:0)},0),pr=parseFloat($('#sp2').value)||0;$('#sh').textContent='Presi singolarmente (primo formato): '+eur(t)+(pr>0&&t>pr?'. Risparmio per il cliente: '+eur(t-pr):'')};
+            d.oninput=hint;hint()},
+        ssave(id){const name=$('#sn').value.trim(),price=parseFloat($('#sp2').value);
+            const set=[...d.querySelectorAll('[data-sc]')].map(i=>({pid:i.dataset.sc,q:parseInt(i.value)||0})).filter(x=>x.q>0);
+            if(!name||!(price>=0)||!set.length)return toast('Servono nome, prezzo e almeno un prodotto');
+            const o={name,cat:'Set',vars:[{l:'Set',p:price}],set,cost:0,stock:0,min:0};
+            if(id)Object.assign(P(id),o);else S.products.push({id:uid(),...o});save();d.close();render()},
         imp(){$('#imp').click()},
         impc(){$('#impc').click()},
         tpl(){const rows=[['prodotto','categoria','formato','prezzo','costo','scorta','avviso_sotto'],['Stampa – Esempio','Stampe','Piccolo','12','3','8','3'],['Stampa – Esempio','Stampe','Grande','20','3','8','3'],['Spilla – Esempio','Spille','Unico','6','2','15','3']];
