@@ -106,20 +106,29 @@
         document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.i===view));
         $('#v').innerHTML=V[view]()}
 
+    let rOpen=false;
+    function calc(){const t=(+$('#sq').textContent)*(+$('#sp').value||0),cash=document.querySelector('input[name=pay]:checked').value==='Contanti',r=parseFloat($('#rc').value);
+        $('#st').textContent='Totale '+eur(t);$('#cash').style.display=cash&&rOpen?'':'none';$('#rb').style.display=cash&&!rOpen?'':'none';
+        $('#rs').textContent=cash&&r>0?(r>=t-0.005?'Resto da dare: '+eur(r-t):'Mancano ancora '+eur(t-r)):''}
     const A={
         go(v){view=v;render();scrollTo(0,0)},
         close(){d.close()},
         use(id){S.cur=id;save();render();toast('Evento attivo cambiato')},
-        sale(id){const p=P(id);
+        sale(id){rOpen=false;const p=P(id);
             dlg(`<h2>${esc(p.name)}</h2>${p.vars.length>1?`<label>Formato</label><select id="sv">${p.vars.map((v,i)=>`<option value="${i}">${esc(v.l)} – ${eur(v.p)}</option>`).join('')}</select>`:''}
  <label>Quantità</label><div class="qty"><button data-a="q" data-i="-1" aria-label="Meno">−</button><b id="sq">1</b><button data-a="q" data-i="1" aria-label="Più">+</button></div>
  <label>Prezzo unitario (€)</label><input id="sp" type="number" step="0.5" min="0" value="${p.vars[0].p}">
  <label>Pagamento</label><div class="seg">${PAY.map((x,i)=>`<label><input type="radio" name="pay" value="${x}" ${i?'':'checked'}><span>${x}</span></label>`).join('')}</div>
+ <button class="btn alt" id="rb" data-a="rest" style="width:100%;margin-bottom:10px;display:none">Calcola il resto</button>
+ <div id="cash" style="display:none"><label>Contanti ricevuti dal cliente (€)</label>
+ <div class="row" style="gap:6px;margin:4px 0">${[['ex','Esatto'],[5,'5'],[10,'10'],[20,'20'],[50,'50']].map(([v,l])=>`<button class="btn alt" style="flex:1;padding:8px 0" data-a="cash" data-i="${v}">${l}</button>`).join('')}</div>
+ <input id="rc" type="number" step="0.5" min="0" placeholder="Importo ricevuto"><p><b id="rs"></b></p></div>
  <p><b id="st"></b></p>
  <div class="row"><button class="btn alt" data-a="close">Annulla</button><button class="btn" data-a="oksale" data-i="${id}">Salva vendita</button></div>`);
-            const tot=()=>{$('#st').textContent='Totale '+eur(+$('#sq').textContent*(+$('#sp').value||0))};
-            d.oninput=e=>{if(e.target.id==='sv')$('#sp').value=p.vars[e.target.value].p;tot()};tot()},
-        q(i){const q=Math.max(1,+$('#sq').textContent+ +i);$('#sq').textContent=q;$('#st').textContent='Totale '+eur(q*(+$('#sp').value||0))},
+            d.oninput=e=>{if(e.target.id==='sv')$('#sp').value=p.vars[e.target.value].p;calc()};calc()},
+        q(i){$('#sq').textContent=Math.max(1,+$('#sq').textContent+ +i);calc()},
+        rest(){rOpen=true;calc();$('#rc').focus()},
+        cash(v){$('#rc').value=v==='ex'?(+$('#sq').textContent)*(+$('#sp').value||0):v;calc()},
         oksale(id){const p=P(id);if($('#sp').value==='')return toast('Inserisci il prezzo');
             const qty=+$('#sq').textContent;
             S.sales.push({id:uid(),ts:Date.now(),ev:S.cur,pid:id,v:+($('#sv')?$('#sv').value:0),qty,price:+$('#sp').value,c:p.set?setCost(p):p.cost,comp:p.set?p.set.map(x=>({...x})):null,pay:document.querySelector('input[name=pay]:checked').value});
