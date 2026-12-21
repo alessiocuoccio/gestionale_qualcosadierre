@@ -25,10 +25,10 @@
         .tag{display:inline-block;background:var(--lemon);color:var(--ink);font-weight:700;padding:2px 9px;border-radius:4px 12px 12px 4px;margin-top:6px}
         .low{color:var(--red);font-weight:700}
         nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
-        nav button{flex:1;border:0;background:none;padding:14px 2px;font-size:13px;color:var(--mute);border-top:3px solid transparent;cursor:pointer}
+        nav button{flex:1;border:0;background:none;padding:13px 0;font-size:12px;white-space:nowrap;color:var(--mute);border-top:3px solid transparent;cursor:pointer}
         nav button.on{color:var(--ink);font-weight:700;border-top-color:var(--lemon)}
         .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
-        .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+        .row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
         .kpis{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin:10px 0}
         .kpis b{display:block;font:700 22px Georgia,serif}
         .bar{height:8px;background:var(--sky);border-radius:4px;overflow:hidden;margin-top:3px}.bar i{display:block;height:100%;background:var(--sea)}
@@ -38,7 +38,7 @@
         label{font-size:13px;color:var(--mute)}
         dialog{border:0;border-radius:16px;padding:16px;width:min(92vw,420px)}dialog::backdrop{background:#1c274088}
         dialog h2{margin-top:0}
-        .seg{display:flex;gap:6px;margin:4px 0 10px}.seg label{flex:1;margin:0}.seg input{display:none}
+        .seg{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}.seg label{flex:1;min-width:28%;margin:0}.seg input{display:none}
         .seg span{display:block;text-align:center;padding:9px 0;border:1.5px solid var(--line);border-radius:8px;color:var(--ink);font-size:14px}
         .seg input:checked+span{background:var(--ink);color:#fff;border-color:var(--ink)}
         .qty{display:flex;align-items:center;gap:10px;margin:4px 0 10px}
@@ -46,6 +46,8 @@
         .qty b{min-width:34px;text-align:center;font-size:22px}
         #t{position:fixed;left:50%;bottom:88px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:9px 16px;border-radius:20px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9}#t.on{opacity:1}
         button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--sea);outline-offset:2px}
+        #cb{position:fixed;left:0;right:0;bottom:calc(50px + env(safe-area-inset-bottom));background:var(--lemon);color:var(--ink);padding:8px 14px;display:none;align-items:center;justify-content:space-between;z-index:4}
+        body.hascart{padding-bottom:calc(132px + env(safe-area-inset-bottom))}
         .tb{margin-bottom:8px}.tb input,.tb select{margin:0 0 8px}.tb .row select{flex:1;min-width:0}
         @media (prefers-reduced-motion:reduce){*{transition:none!important}}
     </style>
@@ -53,8 +55,10 @@
 <body>
 <header><h1>Banchetto</h1><select id="ev" aria-label="Evento attivo"></select></header>
 <main id="v"></main>
+<div id="cb"></div>
 <nav>
     <button data-a="go" data-i="sell">Registra</button>
+    <button data-a="go" data-i="hist">Vendite</button>
     <button data-a="go" data-i="stock">Magazzino</button>
     <button data-a="go" data-i="metrics">Metriche</button>
     <button data-a="go" data-i="events">Eventi</button>
@@ -63,14 +67,16 @@
 <dialog id="d"></dialog>
 <div id="t" role="status"></div>
 <script>
-    const $=s=>document.querySelector(s),K='banchetto-v1',PAY=['Contanti','Carta','Satispay','Altro'];
+    const $=s=>document.querySelector(s),K='banchetto-v1',PAY=['Contanti','Carta','Satispay','PayPal','Altro'];
     const eur=n=>new Intl.NumberFormat('it-IT',{style:'currency',currency:'EUR'}).format(n||0);
     const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const uid=()=>Math.random().toString(36).slice(2,9);
-    const empty=()=>({cur:'',events:[],products:[],sales:[],restocks:[]});
+    const empty=()=>({cur:'',events:[],products:[],sales:[],restocks:[],cart:[]});
     function load(){try{const s=localStorage.getItem(K);if(s)return JSON.parse(s)}catch(e){}return empty()}
     function save(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){toast('Salvataggio non riuscito: esporta un backup')}}
     let S=load(),view='sell',flt='all',tt;
+    S.cart=S.cart||[];S.restocks=S.restocks||[];
+    let hf='all',HL=30,PERS=null;
     const FL={sell:{q:'',c:''},stock:{q:'',c:''}};
     const P=id=>S.products.find(p=>p.id===id),d=$('#d');
     const avail=p=>p.set?(p.set.length?Math.min(...p.set.map(x=>{const q=P(x.pid);return q?Math.floor(q.stock/x.q):0})):0):p.stock;
@@ -78,6 +84,18 @@
     const toast=m=>{const t=$('#t');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)};
     const dlg=h=>{d.innerHTML=h;d.oninput=null;d.showModal()};
     const hh=ts=>new Date(ts).toLocaleTimeString('it-IT',{hour:'2-digit',minute:'2-digit'});
+    const orders=()=>{const m=new Map();S.sales.forEach(s=>{const k=s.o||s.id;if(!m.has(k))m.set(k,{o:k,ts:s.ts,ev:s.ev,pay:s.pay,lines:[]});m.get(k).lines.push(s)});return[...m.values()].sort((a,b)=>b.ts-a.ts)};
+    const otot=o=>o.lines.reduce((a,s)=>a+s.qty*s.price,0);
+    const lname=s=>{const p=P(s.pid);if(!p)return'(prodotto eliminato)';return p.name+(p.vars.length>1&&p.vars[s.v]?' ('+p.vars[s.v].l+')':'')};
+    const cartLines=()=>S.cart.filter(c=>P(c.pid));
+    const ctot=()=>cartLines().reduce((a,c)=>a+c.qty*c.price,0);
+    function stk(s,sign,qty){if(s.comp)s.comp.forEach(x=>{const q=P(x.pid);if(q)q.stock+=sign*x.q*qty});else{const p=P(s.pid);if(p)p.stock+=sign*qty}}
+    function snap(){try{localStorage.setItem(K+'-prev',JSON.stringify(S))}catch(e){}}
+    const orderCard=o=>{const e=S.events.find(x=>x.id===o.ev);return `<div class="card"><div class="row"><b>${eur(otot(o))}</b><small>${new Date(o.ts).toLocaleDateString('it-IT',{day:'2-digit',month:'2-digit'})} ${hh(o.ts)} – ${esc(o.pay)}${e?' – '+esc(e.name):''}</small></div>${o.lines.map(s=>`<div><small>${s.qty} × ${esc(lname(s))} – ${eur(s.qty*s.price)}</small></div>`).join('')}<div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn alt" data-a="oedit" data-i="${o.o}">Modifica</button><button class="btn del" data-a="odel" data-i="${o.o}">Elimina</button></div></div>`};
+    function bkBanner(){const now=Date.now(),u=S.sales.filter(s=>s.ts>(S.bk||0));if(!u.length||now<(S.snz||0))return'';const old=Math.min(...u.map(s=>s.ts));
+        if(u.length<5&&now-old<6*36e5)return'';
+        return `<div class="card" style="background:var(--sky)"><b>Fai un backup</b><p style="margin:4px 0 8px">${u.length} ${u.length===1?'vendita non è ancora in un backup':'vendite non sono ancora in un backup'}.</p><div class="row" style="justify-content:flex-start"><button class="btn" data-a="exp">Salva backup</button><button class="btn alt" data-a="snz">Più tardi</button></div></div>`}
+
 
     const norm=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
     const SORTS=[['cat','Categoria, poi nome'],['name','Nome A–Z'],['top','Più venduti'],['pa','Prezzo crescente'],['pd','Prezzo decrescente'],['low','Scorta più bassa']];
@@ -96,60 +114,109 @@
     function cardsHTML(){const t=plist('stock').map(p=>{const a=avail(p);return `<div class="card"><div class="row"><b>${esc(p.name)}</b><span class="${a<=p.min?'low':''}">${a} ${p.set?'set':'pz'}</span></div><small>${p.set?'Set di: '+p.set.map(x=>x.q+' × '+esc(P(x.pid)?P(x.pid).name:'(eliminato)')).join(', ')+'. Prezzo '+eur(p.vars[0].p)+', costo '+eur(setCost(p)):esc(p.cat)+'. Costo '+eur(p.cost)+', avviso sotto '+p.min+' pz'}</small><div class="row" style="margin-top:8px;justify-content:flex-start">${p.set?'':`<button class="btn alt" data-a="load" data-i="${p.id}">Carico</button>`}<button class="btn alt" data-a="edit" data-i="${p.id}">Modifica</button></div></div>`}).join('');return t||(S.products.length?'<p>Nessun prodotto corrisponde alla ricerca.</p>':'<p>Nessun prodotto in magazzino. Aggiungilo qui oppure importa il catalogo da Dati.</p>')}
     const V={
         sell(){
-            const rec=S.sales.slice(-6).reverse().map(s=>{const p=P(s.pid);return `<div class="card row"><span>${s.qty} × ${esc(p?p.name:'(prodotto eliminato)')}<br><small>${esc(s.pay)}, ${hh(s.ts)}, ${eur(s.qty*s.price)}</small></span><button class="btn del" data-a="undo" data-i="${s.id}">Annulla</button></div>`}).join('');
-            return `${bar('sell')}<div class="grid" id="lst">${tilesHTML()}</div><h2>Ultime vendite</h2>${rec||'<p>Tocca un prodotto per registrare una vendita fatta al banco.</p>'}`},
+            const rec=orders().slice(0,3).map(orderCard).join('');
+            return `${bar('sell')}<div class="grid" id="lst">${tilesHTML()}</div><div class="row"><h2>Ultime vendite</h2><span><button class="btn alt" data-a="go" data-i="hist">Tutte</button> <button class="btn alt" data-a="cassa" data-i="">Chiudi cassa</button></span></div>${rec||'<p>Tocca un prodotto, poi “Vendi subito” o “Aggiungi al conto”.</p>'}`},
+        hist(){const all=orders().filter(o=>hf==='all'||o.ev===hf),os=all.slice(0,HL);
+            return `<h2 style="margin-top:0">Vendite</h2><label for="hfs">Evento</label><select id="hfs"><option value="all">Tutti gli eventi</option>${S.events.map(e=>`<option value="${e.id}" ${e.id===hf?'selected':''}>${esc(e.name)}</option>`).join('')}<option value="" ${hf===''?'selected':''}>Senza evento</option></select><p><small>${all.length} vendite, incasso ${eur(all.reduce((a,o)=>a+otot(o),0))}</small></p>${os.map(orderCard).join('')||'<p>Nessuna vendita registrata.</p>'}${all.length>HL?'<button class="btn alt" style="width:100%" data-a="moreh">Mostra altre</button>':''}`},
         stock(){return `<div class="row"><h2 style="margin:0">Magazzino</h2><span><button class="btn" data-a="edit" data-i="">Nuovo prodotto</button> <button class="btn alt" data-a="sedit" data-i="">Nuovo set</button></span></div>${bar('stock')}<div id="lst" style="margin-top:10px">${cardsHTML()}</div>`},
-        events(){return `<div class="row"><h2 style="margin:0">Eventi</h2><button class="btn" data-a="eve" data-i="">Nuovo evento</button></div><div style="margin-top:10px">`+(S.events.slice().reverse().map(e=>{const r=S.sales.filter(s=>s.ev===e.id).reduce((a,s)=>a+s.qty*s.price,0);return `<div class="card"><div class="row"><b>${esc(e.name)}</b><span>${eur(r)}</span></div><small>${esc(e.date||'')} ${esc(e.place||'')}. Costi ${eur(e.costs)}</small><div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn alt" data-a="eve" data-i="${e.id}">Modifica</button><button class="btn alt" data-a="use" data-i="${e.id}">Usa questo evento</button></div></div>`}).join('')||'<p>Crea il primo evento: serve a confrontare i mercatini e a calcolare l’utile dopo i costi.</p>')+'</div>'},
+        events(){return `<div class="row"><h2 style="margin:0">Eventi</h2><button class="btn" data-a="eve" data-i="">Nuovo evento</button></div><div style="margin-top:10px">`+(S.events.slice().reverse().map(e=>{const r=S.sales.filter(s=>s.ev===e.id).reduce((a,s)=>a+s.qty*s.price,0);return `<div class="card"><div class="row"><b>${esc(e.name)}</b><span>${eur(r)}</span></div><small>${esc(e.date||'')} ${esc(e.place||'')}. Costi ${eur(e.costs)}</small>${e.close?`<br><small>Cassa chiusa: attesi ${eur(e.close.expected)}, contati ${eur(e.close.counted)}, differenza ${eur(e.close.diff)}</small>`:''}<div class="row" style="margin-top:8px;justify-content:flex-start"><button class="btn alt" data-a="eve" data-i="${e.id}">Modifica</button><button class="btn alt" data-a="use" data-i="${e.id}">Usa questo evento</button><button class="btn alt" data-a="cassa" data-i="${e.id}">Chiudi cassa</button></div></div>`}).join('')||'<p>Crea il primo evento: serve a confrontare i mercatini e a calcolare l’utile dopo i costi.</p>')+'</div>'},
         metrics(){
             const L=S.sales.filter(s=>flt==='all'||s.ev===flt),sum=(f)=>L.reduce((a,s)=>a+f(s),0);
-            const rev=sum(s=>s.qty*s.price),pz=sum(s=>s.qty),cg=sum(s=>s.qty*(s.c||0));
+            const rev=sum(s=>s.qty*s.price),pz=sum(s=>s.qty),cg=sum(s=>s.qty*(s.c||0)),nOrd=new Set(L.map(s=>s.o||s.id)).size;
             const cost=(flt==='all'?S.events:S.events.filter(e=>e.id===flt)).reduce((a,e)=>a+(+e.costs||0),0);
             const grp=(f,w=s=>s.qty*s.price)=>{const m={};L.forEach(s=>{const k=f(s);m[k]=(m[k]||0)+w(s)});return Object.entries(m).sort((a,b)=>b[1]-a[1])};
             const bars=(rows,f=eur)=>{const mx=Math.max(...rows.map(r=>r[1]),1);return rows.map(r=>`<div style="margin-bottom:8px"><div class="row"><span>${esc(r[0])}</span><b>${f(r[1])}</b></div><div class="bar"><i style="width:${r[1]/mx*100}%"></i></div></div>`).join('')||'<p>Ancora nessun dato.</p>'};
             const pcs=n=>n+' pz',k=(l,v)=>`<div class="card"><small>${l}</small><b>${v}</b></div>`;
             return `<label for="fl">Evento</label><select id="fl"><option value="all">Tutti gli eventi</option>${S.events.map(e=>`<option value="${e.id}" ${e.id===flt?'selected':''}>${esc(e.name)}</option>`).join('')}</select>
- <div class="kpis">${k('Incasso',eur(rev))}${k('Pezzi venduti',pz)}${k('Vendite registrate',L.length)}${k('Media per vendita',eur(L.length?rev/L.length:0))}${k('Margine lordo',eur(rev-cg))}${k('Costi evento',eur(cost))}</div>
+ <div class="kpis">${k('Incasso',eur(rev))}${k('Pezzi venduti',pz)}${k('Vendite registrate',nOrd)}${k('Media per vendita',eur(nOrd?rev/nOrd:0))}${k('Margine lordo',eur(rev-cg))}${k('Costi evento',eur(cost))}</div>
  <div class="card"><small>Utile dopo i costi dell’evento</small><b style="font:700 26px Georgia,serif;display:block">${eur(rev-cg-cost)}</b><small>Il margine usa i costi di produzione inseriti nel Magazzino.</small></div>
  <h2>Più venduti</h2>${bars(grp(s=>P(s.pid)?P(s.pid).name:'(eliminato)',s=>s.qty).slice(0,5),pcs)}
  <h2>Per categoria</h2>${bars(grp(s=>P(s.pid)?P(s.pid).cat:'Altro'))}
  <h2>Per pagamento</h2>${bars(grp(s=>s.pay))}
  <h2>Per fascia oraria (pezzi)</h2>${bars(grp(s=>new Date(s.ts).getHours()+':00',s=>s.qty).sort((a,b)=>parseInt(a[0])-parseInt(b[0])),pcs)}`},
-        more(){return `<h2 style="margin-top:0">Dati</h2><div class="card"><b>Carica il tuo catalogo</b><p>Scarica il modello, compilalo in Excel, Numbers o Fogli Google (una riga per ogni formato, prezzi con virgola o punto) ed esportalo come CSV. Poi importalo qui: i prodotti con lo stesso nome vengono aggiornati (scorta compresa), gli altri aggiunti. Le vendite già registrate restano.</p><div style="display:grid;gap:8px"><button class="btn" data-a="tpl">Scarica il modello (CSV)</button><button class="btn alt" data-a="impc">Importa catalogo da CSV</button></div></div><input id="impc" type="file" accept=".csv,text/csv" hidden><div class="card"><p>I dati restano solo su questo dispositivo: esporta un backup ogni tanto.</p><div style="display:grid;gap:8px"><button class="btn" data-a="exp">Esporta backup (JSON)</button><button class="btn alt" data-a="csv">Esporta vendite (CSV)</button><button class="btn alt" data-a="imp">Importa backup</button><button class="btn del" data-a="reset">Cancella tutti i dati</button></div></div><input id="imp" type="file" accept=".json" hidden>`}
+        more(){const prev=(()=>{try{return!!localStorage.getItem(K+'-prev')}catch(e){return false}})();
+            return `<h2 style="margin-top:0">Dati</h2><div class="card"><b>Backup</b><p>${S.bk?'Ultimo backup: '+new Date(S.bk).toLocaleString('it-IT')+'.':'Non hai ancora fatto nessun backup.'} I dati stanno solo su questo dispositivo: a fine evento salva un backup e invialo a Drive, iCloud o via email.</p><p><small>Protezione del browser contro la cancellazione automatica: ${PERS===true?'attiva':PERS===false?'non garantita da questo browser (aggiungere l’app alla schermata Home aiuta)':'in verifica'}.</small></p><div style="display:grid;gap:8px"><button class="btn" data-a="exp">Salva backup (JSON)</button><button class="btn alt" data-a="csv">Esporta vendite (CSV)</button><button class="btn alt" data-a="imp">Importa backup</button>${prev?'<button class="btn alt" data-a="restore">Ripristina i dati precedenti all’ultima cancellazione o importazione</button>':''}</div></div><input id="imp" type="file" accept=".json" hidden>
+ <div class="card"><b>Carica il tuo catalogo</b><p>Scarica il modello, compilalo in Excel, Numbers o Fogli Google (una riga per ogni formato, prezzi con virgola o punto) ed esportalo come CSV. Poi importalo qui: i prodotti con lo stesso nome vengono aggiornati (scorta compresa), gli altri aggiunti. Le vendite già registrate restano.</p><div style="display:grid;gap:8px"><button class="btn" data-a="tpl">Scarica il modello (CSV)</button><button class="btn alt" data-a="impc">Importa catalogo da CSV</button></div></div><input id="impc" type="file" accept=".csv,text/csv" hidden>
+ <div class="card"><button class="btn del" style="width:100%" data-a="reset">Cancella tutti i dati</button></div>`}
     };
     function render(){
         $('#ev').innerHTML='<option value="">Senza evento</option>'+S.events.map(e=>`<option value="${e.id}" ${e.id===S.cur?'selected':''}>${esc(e.name)}</option>`).join('');
         document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.i===view));
-        $('#v').innerHTML=V[view]()}
+        $('#v').innerHTML=bkBanner()+V[view]();
+        const n=cartLines().reduce((a,c)=>a+c.qty,0),cb=$('#cb'),on=view==='sell'&&n>0;
+        cb.style.display=on?'flex':'none';cb.innerHTML=on?`<span>Conto: <b>${n}</b> ${n===1?'articolo':'articoli'} – <b>${eur(ctot())}</b></span><button class="btn" data-a="cart">Concludi</button>`:'';
+        document.body.classList.toggle('hascart',on)}
 
     let rOpen=false;
-    function calc(){const t=(+$('#sq').textContent)*(+$('#sp').value||0),cash=document.querySelector('input[name=pay]:checked').value==='Contanti',r=parseFloat($('#rc').value);
-        $('#st').textContent='Totale '+eur(t);$('#cash').style.display=cash&&rOpen?'':'none';$('#rb').style.display=cash&&!rOpen?'':'none';
+    function icalc(){$('#st').textContent='Totale '+eur((+$('#sq').textContent)*(+$('#sp').value||0))}
+    function calc(){const t=ctot(),cash=document.querySelector('input[name=pay]:checked').value==='Contanti',r=parseFloat($('#rc').value);
+        $('#st').textContent=eur(t);$('#cash').style.display=cash&&rOpen?'':'none';$('#rb').style.display=cash&&!rOpen?'':'none';
         $('#rs').textContent=cash&&r>0?(r>=t-0.005?'Resto da dare: '+eur(r-t):'Mancano ancora '+eur(t-r)):''}
+    function addLine(id){if($('#sp').value==='')return toast('Inserisci il prezzo'),false;
+        const v=+($('#sv')?$('#sv').value:0),qty=+$('#sq').textContent,price=+$('#sp').value,x=S.cart.find(c=>c.pid===id&&c.v===v&&c.price===price);
+        if(x)x.qty+=qty;else S.cart.push({pid:id,v,qty,price});save();return true}
     const A={
         go(v){view=v;render();scrollTo(0,0)},
         close(){d.close()},
         use(id){S.cur=id;save();render();toast('Evento attivo cambiato')},
-        sale(id){rOpen=false;const p=P(id);
+        sale(id){const p=P(id);
             dlg(`<h2>${esc(p.name)}</h2>${p.vars.length>1?`<label>Formato</label><select id="sv">${p.vars.map((v,i)=>`<option value="${i}">${esc(v.l)} – ${eur(v.p)}</option>`).join('')}</select>`:''}
  <label>Quantità</label><div class="qty"><button data-a="q" data-i="-1" aria-label="Meno">−</button><b id="sq">1</b><button data-a="q" data-i="1" aria-label="Più">+</button></div>
  <label>Prezzo unitario (€)</label><input id="sp" type="number" step="0.5" min="0" value="${p.vars[0].p}">
- <label>Pagamento</label><div class="seg">${PAY.map((x,i)=>`<label><input type="radio" name="pay" value="${x}" ${i?'':'checked'}><span>${x}</span></label>`).join('')}</div>
+ <p><b id="st"></b></p>
+ <div class="row"><button class="btn alt" data-a="close">Annulla</button><button class="btn alt" data-a="toCart" data-i="${id}">Aggiungi al conto</button></div>
+ <button class="btn" style="width:100%;margin-top:8px" data-a="sellNow" data-i="${id}">Vendi subito</button>`);
+            d.oninput=e=>{if(e.target.id==='sv')$('#sp').value=p.vars[e.target.value].p;icalc()};icalc()},
+        q(i){$('#sq').textContent=Math.max(1,+$('#sq').textContent+ +i);icalc()},
+        toCart(id){if(addLine(id)){d.close();render();toast('Aggiunto al conto')}},
+        sellNow(id){if(addLine(id))A.cart()},
+        cart(){rOpen=false;const L=cartLines();if(!L.length){d.close();render();return toast('Il conto è vuoto')}
+            dlg(`<h2>Conto</h2>${L.map(c=>{const p=P(c.pid);return `<div class="row" style="margin-bottom:6px;flex-wrap:nowrap"><span>${c.qty} × ${esc(p.name)}${p.vars.length>1&&p.vars[c.v]?' ('+esc(p.vars[c.v].l)+')':''}<br><small>${eur(c.price)} cad.</small></span><span style="white-space:nowrap"><b>${eur(c.qty*c.price)}</b> <button class="btn del" style="padding:6px 10px" data-a="rmc" data-i="${S.cart.indexOf(c)}" aria-label="Rimuovi">×</button></span></div>`}).join('')}
+ <hr style="border:0;border-top:1px solid var(--line)">
+ <div class="row" style="flex-wrap:nowrap"><b>Totale</b><b id="st" style="font:700 22px Georgia,serif"></b></div>
+ <label style="display:block;margin-top:10px">Pagamento</label><div class="seg">${PAY.map((x,i)=>`<label><input type="radio" name="pay" value="${x}" ${i?'':'checked'}><span>${x}</span></label>`).join('')}</div>
  <button class="btn alt" id="rb" data-a="rest" style="width:100%;margin-bottom:10px;display:none">Calcola il resto</button>
  <div id="cash" style="display:none"><label>Contanti ricevuti dal cliente (€)</label>
- <div class="row" style="gap:6px;margin:4px 0">${[['ex','Esatto'],[5,'5'],[10,'10'],[20,'20'],[50,'50']].map(([v,l])=>`<button class="btn alt" style="flex:1;padding:8px 0" data-a="cash" data-i="${v}">${l}</button>`).join('')}</div>
+ <div class="row" style="gap:6px;margin:4px 0;flex-wrap:nowrap">${[['ex','Esatto'],[5,'5'],[10,'10'],[20,'20'],[50,'50']].map(([v,l])=>`<button class="btn alt" style="flex:1;padding:8px 0" data-a="cash" data-i="${v}">${l}</button>`).join('')}</div>
  <input id="rc" type="number" step="0.5" min="0" placeholder="Importo ricevuto"><p><b id="rs"></b></p></div>
- <p><b id="st"></b></p>
- <div class="row"><button class="btn alt" data-a="close">Annulla</button><button class="btn" data-a="oksale" data-i="${id}">Salva vendita</button></div>`);
-            d.oninput=e=>{if(e.target.id==='sv')$('#sp').value=p.vars[e.target.value].p;calc()};calc()},
-        q(i){$('#sq').textContent=Math.max(1,+$('#sq').textContent+ +i);calc()},
+ <div class="row" style="margin-top:6px"><button class="btn alt" data-a="close">Aggiungi altro</button><button class="btn" data-a="oksale">Salva vendita</button></div>
+ <button class="btn del" style="width:100%;margin-top:8px" data-a="clr">Svuota il conto</button>`);
+            d.oninput=()=>calc();calc()},
+        rmc(i){S.cart.splice(+i,1);save();A.cart()},
+        clr(){if(!confirm('Svuotare il conto?'))return;S.cart=[];save();d.close();render()},
         rest(){rOpen=true;calc();$('#rc').focus()},
-        cash(v){$('#rc').value=v==='ex'?(+$('#sq').textContent)*(+$('#sp').value||0):v;calc()},
-        oksale(id){const p=P(id);if($('#sp').value==='')return toast('Inserisci il prezzo');
-            const qty=+$('#sq').textContent;
-            S.sales.push({id:uid(),ts:Date.now(),ev:S.cur,pid:id,v:+($('#sv')?$('#sv').value:0),qty,price:+$('#sp').value,c:p.set?setCost(p):p.cost,comp:p.set?p.set.map(x=>({...x})):null,pay:document.querySelector('input[name=pay]:checked').value});
-            if(p.set)p.set.forEach(x=>{const q=P(x.pid);if(q)q.stock-=x.q*qty});else p.stock-=qty;
-            save();d.close();render();toast('Vendita registrata')},
-        undo(id){const s=S.sales.find(x=>x.id===id);if(!s||!confirm('Annullare questa vendita?'))return;if(s.comp)s.comp.forEach(x=>{const q=P(x.pid);if(q)q.stock+=x.q*s.qty});else{const p=P(s.pid);if(p)p.stock+=s.qty}S.sales=S.sales.filter(x=>x.id!==id);save();render()},
+        cash(v){$('#rc').value=v==='ex'?ctot():v;calc()},
+        oksale(){const L=cartLines();if(!L.length)return toast('Il conto è vuoto');
+            const pay=document.querySelector('input[name=pay]:checked').value,ts=Date.now(),o=uid();
+            L.forEach(c=>{const p=P(c.pid),s={id:uid(),o,ts,ev:S.cur,pid:c.pid,v:c.v,qty:c.qty,price:c.price,c:p.set?setCost(p):p.cost,comp:p.set?p.set.map(x=>({...x})):null,pay};S.sales.push(s);stk(s,-1,c.qty)});
+            S.cart=[];save();d.close();render();toast('Vendita registrata')},
+        moreh(){HL+=30;render()},
+        odel(k){const os=orders().find(x=>x.o===k);if(!os||!confirm('Eliminare questa vendita? I pezzi tornano in magazzino.'))return;
+            os.lines.forEach(s=>stk(s,+1,s.qty));S.sales=S.sales.filter(s=>(s.o||s.id)!==k);save();render();toast('Vendita eliminata')},
+        oedit(k){const os=orders().find(x=>x.o===k);if(!os)return;
+            dlg(`<h2>Modifica vendita</h2>${os.lines.map(s=>`<div class="card" style="padding:8px"><b>${esc(lname(s))}</b><div class="row" style="flex-wrap:nowrap"><div><label>Quantità</label><input data-oq="${s.id}" type="number" min="0" value="${s.qty}"></div><div><label>Prezzo (€)</label><input data-op="${s.id}" type="number" step="0.5" min="0" value="${s.price}"></div></div><small>Quantità 0 = toglie la riga</small></div>`).join('')}
+ <label>Pagamento</label><select id="opy">${PAY.map(x=>`<option ${x===os.pay?'selected':''}>${x}</option>`).join('')}</select>
+ <label>Evento</label><select id="oev"><option value="">Senza evento</option>${S.events.map(e=>`<option value="${e.id}" ${e.id===os.ev?'selected':''}>${esc(e.name)}</option>`).join('')}</select>
+ <div class="row"><button class="btn alt" data-a="close">Annulla</button><button class="btn" data-a="osave" data-i="${k}">Salva modifiche</button></div>`)},
+        osave(k){const os=orders().find(x=>x.o===k);if(!os)return;const pay=$('#opy').value,ev=$('#oev').value;
+            const val=s=>({q:parseInt(d.querySelector('[data-oq="'+s.id+'"]').value),pr:parseFloat(d.querySelector('[data-op="'+s.id+'"]').value)});
+            if(os.lines.some(s=>{const x=val(s);return!(x.q>=0)||!(x.pr>=0)}))return toast('Controlla quantità e prezzi');
+            os.lines.forEach(s=>{const x=val(s);stk(s,+1,s.qty-x.q);if(x.q===0)S.sales=S.sales.filter(y=>y.id!==s.id);else{s.qty=x.q;s.price=x.pr}s.pay=pay;s.ev=ev});
+            save();d.close();render();toast('Vendita aggiornata')},
+        cassa(id){const eid=id||S.cur,e=S.events.find(x=>x.id===eid);if(!e)return toast('Scegli prima un evento');
+            const by=PAY.map(p=>[p,S.sales.filter(s=>s.ev===eid&&s.pay===p).reduce((a,s)=>a+s.qty*s.price,0)]),cashIn=by[0][1],cl=e.close||{};
+            dlg(`<h2>Chiusura cassa</h2><p><b>${esc(e.name)}</b></p>${by.map(([p,v])=>`<div class="row"><span>${p}</span><b>${eur(v)}</b></div>`).join('')}
+ <div class="row" style="margin-top:6px"><span>Incasso totale</span><b>${eur(by.reduce((a,x)=>a+x[1],0))}</b></div>
+ <label style="display:block;margin-top:12px">Fondo cassa iniziale (€)</label><input id="cf" type="number" step="0.5" min="0" value="${cl.float??e.float??0}">
+ <div class="row"><span>Contanti attesi in cassa</span><b id="ce"></b></div>
+ <label style="display:block;margin-top:10px">Contanti contati davvero (€)</label><input id="cc" type="number" step="0.5" min="0" value="${cl.counted??''}" placeholder="Conta e scrivi">
+ <p><b id="cd"></b></p><label>Note (facoltative)</label><input id="cn" value="${esc(cl.note||'')}">
+ <div class="row"><button class="btn alt" data-a="close">Annulla</button><button class="btn" data-a="csave" data-i="${eid}">Salva chiusura</button></div>`);
+            const upd=()=>{const ex=(+$('#cf').value||0)+cashIn,c=parseFloat($('#cc').value);$('#ce').textContent=eur(ex);$('#cd').textContent=isNaN(c)?'':(Math.abs(c-ex)<0.005?'Cassa in pari':c>ex?'In più: '+eur(c-ex):'Mancano: '+eur(ex-c))};
+            d.oninput=upd;upd()},
+        csave(id){const e=S.events.find(x=>x.id===id),fl=+$('#cf').value||0,c=parseFloat($('#cc').value),cashIn=S.sales.filter(s=>s.ev===id&&s.pay==='Contanti').reduce((a,s)=>a+s.qty*s.price,0);
+            e.float=fl;if(isNaN(c))delete e.close;else e.close={ts:Date.now(),float:fl,expected:fl+cashIn,counted:c,diff:c-(fl+cashIn),note:$('#cn').value.trim()};
+            save();d.close();render();toast(isNaN(c)?'Fondo cassa salvato':'Chiusura cassa salvata')},
         edit(id){if(id&&P(id).set)return A.sedit(id);const p=id?P(id):{name:'',cat:'',vars:[{l:'Unico',p:''}],cost:0,stock:0,min:3};
             dlg(`<h2>${id?'Modifica prodotto':'Nuovo prodotto'}</h2><label>Nome</label><input id="pn" value="${esc(p.name)}">
  <label>Categoria</label><input id="pc" list="cl" value="${esc(p.cat)}"><datalist id="cl">${[...new Set(S.products.map(x=>x.cat))].map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
@@ -171,9 +238,14 @@
             const o={name,date:$('#ed').value,place:$('#el').value.trim(),costs:+$('#ec').value||0};
             if(id)Object.assign(S.events.find(x=>x.id===id),o);else{const n={id:uid(),...o};S.events.push(n);S.cur=n.id}save();d.close();render()},
         delev(id){if(!confirm('Eliminare l’evento? Le sue vendite restano ma senza evento.'))return;S.events=S.events.filter(e=>e.id!==id);if(S.cur===id)S.cur='';if(flt===id)flt='all';save();d.close();render()},
-        exp(){dl('banchetto-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify(S),'application/json')},
+        async exp(){const name='banchetto-backup-'+new Date().toISOString().slice(0,10)+'.json',txt=JSON.stringify(S);
+            try{const f=new File([txt],name,{type:'application/json'});if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:'Backup banchetto'});S.bk=Date.now();save();render();return toast('Backup salvato')}}catch(e){if(e&&e.name==='AbortError')return}
+            dl(name,txt,'application/json');S.bk=Date.now();save();render();toast('Backup scaricato')},
+        snz(){S.snz=Date.now()+3*36e5;save();render()},
+        restore(){let s=null;try{s=localStorage.getItem(K+'-prev')}catch(e){}if(!s||!confirm('Ripristinare i dati come erano prima dell’ultima cancellazione o importazione?'))return;
+            const cur=JSON.stringify(S);S=JSON.parse(s);S.cart=S.cart||[];try{localStorage.setItem(K+'-prev',cur)}catch(e){}save();render();toast('Dati ripristinati')},
         csv(){const q=v=>'"'+String(v).replace(/"/g,'""')+'"',ev=id=>(S.events.find(e=>e.id===id)||{}).name||'';
-            const rows=[['data','evento','prodotto','formato','quantita','prezzo_unitario','totale','pagamento'],...S.sales.map(s=>{const p=P(s.pid);return[new Date(s.ts).toLocaleString('it-IT'),ev(s.ev),p?p.name:'',p&&p.vars[s.v]?p.vars[s.v].l:'',s.qty,s.price,s.qty*s.price,s.pay]})];
+            const rows=[['data','evento','prodotto','formato','quantita','prezzo_unitario','totale','pagamento','conto'],...S.sales.map(s=>{const p=P(s.pid);return[new Date(s.ts).toLocaleString('it-IT'),ev(s.ev),p?p.name:'',p&&p.vars[s.v]?p.vars[s.v].l:'',s.qty,s.price,s.qty*s.price,s.pay,s.o||s.id]})];
             dl('vendite.csv',rows.map(r=>r.map(q).join(';')).join('\n'),'text/csv')},
         sedit(id){const s=id?P(id):{name:'',vars:[{l:'Set',p:''}],set:[]},base=S.products.filter(p=>!p.set).sort((a,b)=>a.name.localeCompare(b.name,'it',{numeric:true}));
             dlg(`<h2>${id?'Modifica set':'Nuovo set'}</h2><label>Nome del set</label><input id="sn" value="${esc(s.name)}">
@@ -193,7 +265,7 @@
         impc(){$('#impc').click()},
         tpl(){const rows=[['prodotto','categoria','formato','prezzo','costo','scorta','avviso_sotto'],['Stampa – Esempio','Stampe','Piccolo','12','3','8','3'],['Stampa – Esempio','Stampe','Grande','20','3','8','3'],['Spilla – Esempio','Spille','Unico','6','2','15','3']];
             dl('modello-catalogo.csv','\uFEFF'+rows.map(r=>r.join(';')).join('\n'),'text/csv')},
-        reset(){if(confirm('Cancellare tutti i dati (prodotti, eventi e vendite)? Non si può annullare: esporta prima un backup se ti serve.')){S=empty();flt='all';save();render();toast('Dati cancellati')}}
+        reset(){if(confirm('Cancellare tutti i dati (prodotti, eventi e vendite)? Non si può annullare: esporta prima un backup se ti serve.')){snap();S=empty();flt='all';save();render();toast('Dati cancellati')}}
     };
     function dl(name,txt,type){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)}
     function parseCSV(t){t=t.replace(/^\uFEFF/,'');const f=t.split(/\r?\n/)[0],sep=(f.match(/;/g)||[]).length>=(f.match(/,/g)||[]).length?';':',';
@@ -223,11 +295,14 @@
         if(e.target.id==='fc'){FL[e.target.dataset.v].c=e.target.value;list()}
         if(e.target.id==='ev'){S.cur=e.target.value;save()}
         if(e.target.id==='fl'){flt=e.target.value;render()}
+        if(e.target.id==='hfs'){hf=e.target.value;HL=30;render()}
         if(e.target.id==='impc'&&e.target.files[0]){const r=new FileReader();r.onload=()=>{try{const list=readCatalog(r.result);if(!list.length)throw 0;
             if(!confirm('Importare '+list.length+' prodotti? Quelli con lo stesso nome vengono aggiornati, gli altri aggiunti.'))return;
-            let add=0,upd=0;list.forEach(g=>{const p=S.products.find(x=>x.name.toLowerCase()===g.name.toLowerCase());if(p){Object.assign(p,g);upd++}else{S.products.push({id:uid(),...g});add++}});
+            snap();let add=0,upd=0;list.forEach(g=>{const p=S.products.find(x=>x.name.toLowerCase()===g.name.toLowerCase());if(p){Object.assign(p,g);upd++}else{S.products.push({id:uid(),...g});add++}});
             save();render();toast(add+' aggiunti, '+upd+' aggiornati')}catch(err){toast('CSV non valido: usa il modello scaricato')}};r.readAsText(e.target.files[0]);e.target.value=''}
-        if(e.target.id==='imp'&&e.target.files[0]){const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!Array.isArray(x.products)||!Array.isArray(x.sales))throw 0;if(confirm('Sostituire i dati attuali con il backup?')){S=x;flt='all';save();render();toast('Backup importato')}}catch(err){toast('File di backup non valido')}};r.readAsText(e.target.files[0])}});
+        if(e.target.id==='imp'&&e.target.files[0]){const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!Array.isArray(x.products)||!Array.isArray(x.sales))throw 0;if(confirm('Sostituire i dati attuali con il backup?')){snap();S=x;S.cart=S.cart||[];flt='all';save();render();toast('Backup importato')}}catch(err){toast('File di backup non valido')}};r.readAsText(e.target.files[0])}});
+    d.addEventListener('close',()=>render());
+    if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().then(ok=>{PERS=ok;if(view==='more')render()}).catch(()=>{});
     render();
     if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js').catch(()=>{});
 </script>
